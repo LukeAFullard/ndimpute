@@ -27,7 +27,7 @@ Monte Carlo, lognormal data, n = 200, ~60 % censored, three detection limits ([`
 
 ## Key Features
 
-*   **Robust ROS (Regression on Order Statistics):** Hirsch–Stedinger plotting positions for any number of detection limits. Reproduces `NADA::ros` exactly (validated in R).
+*   **Robust ROS (Regression on Order Statistics):** Hirsch–Stedinger plotting positions for any number of detection limits. Reproduces `NADA::ros` and `NADA2::ros` exactly (validated in R; see [Reproducing NADA](#reproducing-nada--nada2)).
 *   **Parametric MLE imputation:** Lognormal, Normal and Weibull fits to the full censored likelihood for left, right, mixed and interval censoring. Validated against `survival::survreg`. Conditional means and truncated draws are numerically stable in the far tails.
 *   **LWPTrends-compatible mixed censoring:** the `Impute.lower` + `Impute.upper` procedure, with an exact compatibility mode (`lwp_compat=True`).
 *   **Interval censoring:** parametric MLE, or Turnbull-NPMLE-based ROS (exploratory).
@@ -65,10 +65,12 @@ print(df[['original_value', 'imputed_value']].round(3))
 #    original_value  imputed_value
 # 0             0.5          0.254   <-- imputed from the fitted lognormal line
 # 1             1.2          1.200
-# 2             0.5          0.446
+# 2             0.5          0.500   <-- line predicts > LOD; capped (clamp=True)
 # ...
-# 5             0.5          0.500   <-- line predicts > LOD; capped (clamp=True)
+# 5             0.5          0.446
 ```
+
+The three "<0.5" results are identical, so which row gets which imputed value is arbitrary. `ndimpute` shuffles them (repeatably); see [Trends and group comparisons](#trends-and-group-comparisons).
 
 ### 2. Auto-Detect from Strings
 
@@ -90,6 +92,7 @@ df = impute(data, method='parametric', dist='lognormal')
 | :--- | :--- | :--- | :--- |
 | **Environmental** | Left (`<LOD`) | `method='ros'` | Standard in environmental science (Helsel 2012); robust to distributional misfit of the detects. |
 | **Reliability** | Right (`>Time`) | `method='parametric'` | Survival data usually follow a parametric law (e.g. Weibull). |
+| **Trend or group comparison** | Any | A test that handles censoring directly | See [below](#trends-and-group-comparisons) if you must impute. |
 | **Mixed** | Left & Right | `method='parametric'` | One coherent likelihood for both tails. Use `method='ros', lwp_compat=True` to reproduce LWPTrends. |
 | **Interval** | Interval `[L, R]` | `method='parametric'` | Exact interval-censored likelihood. |
 
@@ -99,7 +102,8 @@ df = impute(data, method='parametric', dist='lognormal')
 | :--- | :--- |
 | `dist` | `'lognormal'` (default), `'normal'`, `'weibull'` (parametric), `'auto'` |
 | `impute_type` | ROS: `'quantile'` (default, NADA), `'stochastic'`, `'mean'`. Parametric: `'mean'` (default), `'stochastic'` |
-| `random_state` | Seed for stochastic imputation |
+| `tie_order` | ROS `'quantile'`: how values are matched to rows censored at the same limit. `'random'` (default) or `'row'` (0.1.1 behaviour) |
+| `random_state` | Seed for stochastic imputation and `tie_order='random'`. Without a seed, `tie_order='random'` is still repeatable: the shuffle is seeded from the data |
 | `clamp` | ROS: cap imputations at their detection limit (default `True`; `False` reproduces NADA exactly) |
 | `mixed_strategy` | Mixed ROS: `'sequential'` (default, LWPTrends) or `'turnbull'` (experimental) |
 | `lwp_compat` | Mixed ROS: reproduce LWPTrends v2502 exactly, including its fall-back rules |
@@ -119,6 +123,28 @@ df = impute(data, method='ros')
 df = impute(data, method='parametric', dist='weibull')
 ```
 
+### Trends and group comparisons
+
+ROS gives results censored at the same limit different values, but the data do not say which row should get which. Up to 0.1.1, `ndimpute` assigned them lowest to highest in row order. With rows in date order, that turned a flat record with 40 % non-detects into a "significant" rise 65 % of the time ([`validation/13_tie_order`](https://github.com/LukeAFullard/ndimpute/blob/main/validation/13_tie_order)). Sorting by site did the same to differences between sites. `method='ros'` now shuffles them.
+
+For trends or group comparisons:
+
+1. Best: use a test that handles censoring directly (e.g. `NADA2::ATS`, `NADA::cenken`, LWPTrends), with no imputation.
+2. If you impute, `impute_type='mean'` or `method='parametric'` do not depend on row order or a seed. **If detection limits changed over the record, first re-censor everything below the highest limit to that limit**; otherwise these can show a false fall.
+3. The ROS default and `'stochastic'` also avoid false trends, but the answer depends on the seed. Try several.
+
+### Reproducing NADA / NADA2
+
+```python
+# Same values as NADA::ros()$modeled and NADA2::ros()$modeled, which R returns sorted
+df = impute(values, status=is_censored, method='ros', clamp=False)
+
+# Also matched to rows in row order, as in ndimpute 0.1.1 and LWPTrends
+df = impute(values, status=is_censored, method='ros_legacy', clamp=False)
+```
+
+`method='ros_legacy'` is `method='ros'` exactly as it was in 0.1.1, including its default `clamp=True`. Use it to reproduce earlier results. `lwp_compat=True` still reproduces LWPTrends.
+
 ## Examples
 
 See the [examples/](https://github.com/LukeAFullard/ndimpute/tree/main/examples) directory for runnable scripts:
@@ -136,7 +162,7 @@ For deep dives into the algorithms (Kaplan-Meier, Turnbull, MLE), see [STATISTIC
 
 ## Validation
 
-*   **R `NADA::ros` (1.6-1.1):** identical plotting positions and imputations (difference < 1e-10) on 60 datasets, including multiple detection limits and normal-scale ROS ([`validation/11_r_parity`](https://github.com/LukeAFullard/ndimpute/blob/main/validation/11_r_parity)).
+*   **R `NADA::ros` (1.6-1.1) and `NADA2::ros` (2.0.2):** identical plotting positions and imputations (difference < 1e-10) on 60 datasets, including multiple detection limits and normal-scale ROS ([`validation/11_r_parity`](https://github.com/LukeAFullard/ndimpute/blob/main/validation/11_r_parity)).
 *   **R `survival::survreg`:** identical MLE parameters and log-likelihoods for Weibull, lognormal and normal under right, left, mixed and interval censoring; conditional means agree with numerical integration in R.
 *   **Monte Carlo:** bias and RMSE of every method over 1,000 replicates per scenario ([`validation/12_monte_carlo`](https://github.com/LukeAFullard/ndimpute/blob/main/validation/12_monte_carlo)).
 *   The R reference data are committed; `pytest` checks parity without needing R.

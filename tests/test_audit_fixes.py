@@ -234,9 +234,13 @@ def test_M4_quantile_mode_is_deterministic_and_ignores_seed():
     x = np.random.default_rng(5).lognormal(0, 1, 40)
     c = x < 0.7
     v = np.where(c, 0.7, x)
-    a = impute(v, c, censoring_type='left')
-    b = impute(v, c, censoring_type='left', random_state=123)
+    a = impute(v, c, method='ros_legacy', censoring_type='left')
+    b = impute(v, c, method='ros_legacy', censoring_type='left', random_state=123)
     np.testing.assert_array_equal(a['imputed_value'], b['imputed_value'])
+    # method='ros' shuffles ties (tests/test_tie_order.py): same values, repeatable
+    d = impute(v, c, censoring_type='left')
+    np.testing.assert_array_equal(d['imputed_value'], impute(v, c, censoring_type='left')['imputed_value'])
+    np.testing.assert_array_equal(np.sort(d['imputed_value']), np.sort(a['imputed_value']))
 
 
 def test_M4_stochastic_mode_seeded():

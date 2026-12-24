@@ -20,7 +20,7 @@ def validate_left_ros(filepath):
     status = df_bench['censoring_status'].astype(bool).values
 
     # Run Python Imputation
-    df_py = impute(values, status, method='ros', censoring_type='left')
+    df_py = impute(values, status, method='ros_legacy', censoring_type='left')  # row-for-row comparison
 
     # Comparison
     # Compare imputed values for censored data

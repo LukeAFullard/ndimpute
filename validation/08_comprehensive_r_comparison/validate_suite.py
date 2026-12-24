@@ -40,7 +40,7 @@ def run_suite():
         try:
             # NADA-equivalent configuration: Hirsch-Stedinger positions, quantile
             # imputation, no clamping at the detection limit.
-            df_py = impute(values, status, method='ros', censoring_type='left', dist=dist,
+            df_py = impute(values, status, method='ros_legacy', censoring_type='left', dist=dist,
                            plotting_position='kaplan-meier', impute_type='quantile', clamp=False)
             py_imputed = df_py['imputed_value'].values
 

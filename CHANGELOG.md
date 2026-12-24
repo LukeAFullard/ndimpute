@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### High: default ROS created false trends when rows were in date order
+
+`method='ros'` gives results censored at the same limit different values. Up to 0.1.1 these were assigned lowest to highest in **row order**. With rows in date order, a flat record with 40 % non-detects was flagged as rising 65 % of the time, and real falls were hidden. Right-censored data gave false falls. Rows sorted by site or group gave false differences between groups.
+
+**Recheck** any trend, time-series or group comparison made from the imputed column of default `method='ros'`, `lwp_compat=True` or mixed ROS output. The mean, SD and percentiles of a whole imputed column are not affected.
+
+* **Changed default:** `method='ros'` now shuffles the values among rows censored at the same limit (`tie_order='random'`). The set of values is unchanged, so agreement with `NADA::ros` is too. Without `random_state` the shuffle is seeded from the data, so output is still repeatable; `random_state` now also affects the default `'quantile'` mode.
+* **New `method='ros_legacy'`** (or `tie_order='row'`): exactly the 0.1.1 output. With `clamp=False` it matches NADA and NADA2 row for row.
+* `lwp_compat=True` keeps row order, to reproduce LWPTrends.
+* `df.attrs['tie_order']` records which was used.
+* The methods guide no longer recommends default ROS for "trend inputs", and has advice for trends.
+* Parity is now also tested against `NADA2::ros` 2.0.2. New `validation/13_tie_order`.
+
 ## 0.1.1 — statistical audit fixes
 
 This release fixes defects found in a statistical and implementation audit. **Several defaults change results.** Re-run any analyses made with earlier versions.

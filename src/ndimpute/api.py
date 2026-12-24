@@ -3,7 +3,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from ._ros_left import impute_ros_left
+from ._ros_left import impute_ros_left, check_tie_order
 from ._ros_right import impute_ros_right
 from ._ros_mixed import impute_ros_mixed
 from ._parametric import impute_mixed_parametric, impute_parametric_bounds, log_likelihood
@@ -18,6 +18,7 @@ _ALLOWED_KWARGS = {
     'mixed_strategy', 'right_dist', 'right_impute_type', 'lwp_compat',
     'strategy', 'multiplier', 'left_strategy', 'left_multiplier',
     'right_strategy', 'right_multiplier', 'left_marker', 'right_marker',
+    'tie_order',
 }
 
 # String status codes, e.g. LWPTrends' CenType ("lt", "gt", "not")
@@ -114,7 +115,10 @@ def impute(values, status=None, method='ros', censoring_type=None, **kwargs):
               censoring_type is treated as LEFT-censoring (1 = "<L"); with
               censoring_type='right' 1 means ">C".
             - Strings: 'lt', 'gt', 'not' (LWPTrends CenType).
-        method (str): 'ros' (default), 'parametric', or 'substitution'.
+        method (str): 'ros' (default), 'parametric', 'substitution', or
+            'ros_legacy' ('ros' exactly as in ndimpute 0.1.1; shorthand for
+            method='ros', tie_order='row'). Add clamp=False to reproduce NADA /
+            NADA2 row for row.
         censoring_type (str, optional): 'left', 'right', 'mixed', or 'interval'.
             Inferred from markers / status when omitted.
         **kwargs:
@@ -125,7 +129,15 @@ def impute(values, status=None, method='ros', censoring_type=None, **kwargs):
             impute_type: ROS: 'quantile' (default, NADA), 'stochastic', 'mean'.
                 Parametric: 'mean' (default) or 'stochastic'.
                 Interval ROS: 'stochastic' (default) or 'mean'.
-            random_state: seed for stochastic imputation.
+            tie_order: 'quantile' ROS gives rows censored at the same limit
+                different values, and the data do not say which row gets which.
+                'random' (default) shuffles them within each limit; 'row' assigns
+                them lowest to highest in row order, which creates a false trend
+                if rows are in date order. The set of values is the same.
+                Defaults to 'row' when lwp_compat=True.
+            random_state: seed for stochastic imputation and tie_order='random'.
+                Without a seed, tie_order='random' is still repeatable: the
+                shuffle is seeded from the data.
             clamp: cap ROS imputations at their detection limit (default True;
                 False reproduces NADA::ros exactly).
             mixed_strategy: mixed ROS strategy, 'sequential' (default, LWPTrends) or 'turnbull'.
@@ -146,8 +158,19 @@ def impute(values, status=None, method='ros', censoring_type=None, **kwargs):
         raise TypeError(f"Unknown keyword argument(s): {sorted(unknown)}.")
     if censoring_type not in _CENSORING_TYPES:
         raise ValueError("censoring_type must be 'left', 'right', 'mixed', or 'interval'.")
-    if method not in ('ros', 'parametric', 'substitution'):
-        raise ValueError(f"Unknown method '{method}'. Options: 'ros', 'parametric', 'substitution'.")
+    if method not in ('ros', 'ros_legacy', 'parametric', 'substitution'):
+        raise ValueError(f"Unknown method '{method}'. Options: 'ros', 'ros_legacy', 'parametric', "
+                         "'substitution'.")
+    if 'tie_order' in kwargs:
+        check_tie_order(kwargs['tie_order'])
+    if method == 'ros_legacy':
+        if kwargs.get('tie_order', 'row') != 'row':
+            raise ValueError("method='ros_legacy' always uses tie_order='row'. Use method='ros' for "
+                             "tie_order='random'.")
+        df = impute(values, status, method='ros', censoring_type=censoring_type,
+                    **{**kwargs, 'tie_order': 'row'})
+        df.attrs['method'] = 'ros_legacy'
+        return df
 
     dist = kwargs.get('dist', 'lognormal')
 
@@ -267,6 +290,8 @@ def _dispatch(v, s, ctype, method, dist, kwargs, attrs):
     if dist not in ('lognormal', 'normal', 'auto'):
         raise ValueError(f"dist='{dist}' is not available for ROS. Use 'lognormal', 'normal' or 'auto'.")
     candidates = ['lognormal', 'normal'] if dist == 'auto' else [dist]
+    # lwp_compat promises LWPTrends' own output, which matches ties in row (date) order.
+    ros_kw['tie_order'] = kwargs.get('tie_order', 'row' if kwargs.get('lwp_compat') else 'random')
     mixed_kw = {k: kwargs[k] for k in ('mixed_strategy', 'right_dist', 'right_impute_type', 'lwp_compat')
                 if k in kwargs}
 
@@ -299,6 +324,8 @@ def _dispatch(v, s, ctype, method, dist, kwargs, attrs):
                   'plotting_position': pp, 'r_squared': r2})
     if ctype == 'mixed':
         attrs['mixed_strategy'] = mixed_kw.get('mixed_strategy', 'sequential')
+    if attrs['impute_type'] == 'quantile' and attrs.get('mixed_strategy') != 'turnbull':
+        attrs['tie_order'] = ros_kw['tie_order']
     if dist == 'auto':
         attrs.update({'best_dist': d, 'fit_score': r2})
     return imp
