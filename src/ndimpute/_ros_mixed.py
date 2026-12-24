@@ -26,7 +26,7 @@ import warnings
 
 import numpy as np
 
-from ._ros_left import impute_ros_left
+from ._ros_left import impute_ros_left, check_tie_order, seed_from_data, shuffle_ties
 from ._interval import impute_interval_ros
 from ._parametric import impute_mixed_parametric, fit_parametric
 from ._truncated import weibull_trunc_sample
@@ -37,7 +37,7 @@ _STRATEGIES = ('sequential', 'turnbull')
 def impute_ros_mixed(values, status, dist='lognormal', plotting_position='kaplan-meier',
                      return_fit=False, mixed_strategy='sequential', impute_type=None,
                      random_state=None, right_dist=None, right_impute_type='stochastic',
-                     lwp_compat=False, clamp=True, **kwargs):
+                     lwp_compat=False, clamp=True, tie_order='row', **kwargs):
     """
     Impute mixed-censored data with an ROS-based strategy.
 
@@ -67,6 +67,9 @@ def impute_ros_mixed(values, status, dist='lognormal', plotting_position='kaplan
             Weibull conditioning point is capped at the fitted 99.5th percentile.
         clamp (bool): Cap ROS imputations at their detection limit (default True;
             LWPTrends/NADA do not cap -- set False, or lwp_compat=True, to match).
+        tie_order (str): 'row' (default here; as LWPTrends) or 'random', for the
+            left step of 'sequential' with impute_type='quantile'. See
+            ``impute_ros_left``. Right-censored draws are the same either way.
     """
     values = np.asarray(values, dtype=float)
     status = np.asarray(status, dtype=int)
@@ -74,6 +77,7 @@ def impute_ros_mixed(values, status, dist='lognormal', plotting_position='kaplan
         raise ValueError("status must contain only -1 (left), 0 (observed) and 1 (right).")
     if mixed_strategy not in _STRATEGIES:
         raise ValueError(f"Unknown mixed_strategy '{mixed_strategy}'. Options: {_STRATEGIES}.")
+    check_tie_order(tie_order)
 
     rng = np.random.default_rng(random_state)
 
@@ -90,7 +94,7 @@ def impute_ros_mixed(values, status, dist='lognormal', plotting_position='kaplan
         right_dist = 'weibull' if lwp_compat else dist
     return _impute_sequential(values, status, dist, plotting_position, return_fit,
                               impute_type or 'quantile', rng, right_dist, right_impute_type,
-                              lwp_compat, clamp)
+                              lwp_compat, clamp, tie_order, seeded=random_state is not None)
 
 
 # Backwards-compatible name
@@ -99,7 +103,7 @@ def impute_ros_mixed_heuristic(values, status, return_fit=False, **kwargs):
 
 
 def _impute_sequential(values, status, dist, plotting_position, return_fit, impute_type, rng,
-                       right_dist, right_impute_type, lwp_compat, clamp):
+                       right_dist, right_impute_type, lwp_compat, clamp, tie_order, seeded):
     n = len(values)
     mask_left = status == -1
     mask_right = status == 1
@@ -107,8 +111,9 @@ def _impute_sequential(values, status, dist, plotting_position, return_fit, impu
 
     # ---------------- Step 1: left-censored values (LWPTrends Impute.lower) ----------------
     step1 = values.copy()
+    ros_values = values.copy()  # limits as used by the ROS step
+    use_ros = False
     if np.any(mask_left):
-        ros_values = values.copy()
         if lwp_compat:
             # LWPTrends: "<L" with L >= max(non-"<" values) are reset to 0.5 * max
             max_uncen = np.max(values[~mask_left]) if np.any(~mask_left) else np.nan
@@ -163,6 +168,12 @@ def _impute_sequential(values, status, dist, plotting_position, return_fit, impu
                 imputed = impute_mixed_parametric(step1, right_status, dist=right_dist,
                                                   impute_type=right_impute_type, random_state=rng)
                 result[mask_right] = imputed[mask_right]
+
+    # Shuffle last: the right step depends only on the set of step-1 values, so its
+    # seeded draws are then the same for either tie_order.
+    if use_ros and impute_type == 'quantile' and tie_order == 'random':
+        tie_seed = rng if seeded else seed_from_data(ros_values, mask_left)
+        result[mask_left] = shuffle_ties(result[mask_left], ros_values[mask_left], tie_seed)
 
     result[status == 0] = values[status == 0]
     return (result, r_squared) if return_fit else result

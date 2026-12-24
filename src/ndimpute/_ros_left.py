@@ -7,11 +7,17 @@ Hirsch & Stedinger (1987) plotting positions in the reformulation of Helsel &
 Cohn (1988). This is also the ROS used by LWPTrends (``Impute.lower``).
 
 With ``plotting_position='kaplan-meier'``, ``impute_type='quantile'`` and
-``clamp=False`` this reproduces ``NADA::ros`` ``$modeled`` exactly (see
-``validation/11_r_parity``). The default ``clamp=True`` additionally caps each
-imputation at its own detection limit, which NADA does not do.
+``clamp=False`` this reproduces ``NADA::ros`` and ``NADA2::ros`` ``$modeled``
+exactly (see ``validation/11_r_parity``). The default ``clamp=True``
+additionally caps each imputation at its own detection limit, which NADA does
+not do.
+
+NADA returns ``$modeled`` sorted, without saying which row each value belongs
+to. For rows censored at the same limit that matching is arbitrary; see
+``tie_order`` in ``impute_ros_left``.
 """
 
+import hashlib
 import warnings
 
 import numpy as np
@@ -22,6 +28,47 @@ from ._truncated import norm_trunc_mean, lognorm_trunc_mean
 _HS_ALIASES = ("kaplan-meier", "hirsch-stedinger", "hc", "ecdf")
 _SIMPLE_ALIASES = ("simple", "weibull")
 _IMPUTE_TYPES = ("quantile", "stochastic", "mean")
+TIE_ORDERS = ("row", "random")
+
+
+def check_tie_order(tie_order):
+    if tie_order not in TIE_ORDERS:
+        raise ValueError(f"Unknown tie_order '{tie_order}'. Options: {TIE_ORDERS}.")
+
+
+def seed_from_data(values, is_censored):
+    """
+    Seed that depends only on the input data: the same input always gives the
+    same shuffle, and different datasets get unrelated ones. (One fixed seed
+    would give every site with C non-detects the same permutation, and so a
+    shared bias in multi-site studies.)
+    """
+    data = np.asarray(values, dtype='<f8').tobytes() + np.asarray(is_censored, dtype=bool).tobytes()
+    return int.from_bytes(hashlib.sha256(data).digest()[:16], 'little')
+
+
+def shuffle_ties(imputed, limits, random_state):
+    """
+    Randomly permute imputed values among rows censored at the same limit.
+
+    'quantile' ROS gives the C rows censored at one limit C different values.
+    The data do not say which row should get which, so every matching is equally
+    valid, but matching by row number creates a false trend if rows are in date
+    order (or a false group difference if they are sorted by site).
+
+    Args:
+        imputed (array): Imputed values of the censored rows.
+        limits (array): Their censoring limits.
+        random_state: Seed or Generator.
+    """
+    imputed = np.asarray(imputed, dtype=float)
+    limits = np.asarray(limits, dtype=float)
+    rng = np.random.default_rng(random_state)
+    out = imputed.copy()
+    for lim in np.unique(limits):
+        idx = np.where(limits == lim)[0]
+        out[idx] = imputed[rng.permutation(idx)]
+    return out
 
 
 def cohn_numbers(values, is_censored):
@@ -138,7 +185,7 @@ def weibull_ppoints(values, is_censored):
 
 def impute_ros_left(values, is_censored, dist='lognormal', plotting_position='kaplan-meier',
                     return_fit=False, impute_type='quantile', random_state=None,
-                    clamp=True, **kwargs):
+                    clamp=True, tie_order='row', **kwargs):
     """
     Impute left-censored data ("<L") with Robust ROS.
 
@@ -165,10 +212,21 @@ def impute_ros_left(values, is_censored, dist='lognormal', plotting_position='ka
             - 'mean': conditional mean of the fitted distribution below the
               limit's plotting position, on the ORIGINAL scale, i.e.
               E[X | Z < z_j] with z_j = Phi^-1(1-P_j).
-        random_state (int or Generator, optional): Seed for 'stochastic'.
+        random_state (int or Generator, optional): Seed for 'stochastic' and for
+            ``tie_order='random'``.
         clamp (bool): If True (default), imputed values are capped at their
             detection limit, so no "<L" value is imputed above L. NADA::ros does
             not cap; use clamp=False to reproduce NADA exactly.
+        tie_order (str): Only used by 'quantile'. How the values imputed at one
+            limit are matched to the rows censored at that limit:
+
+            - 'row' (default here): lowest to highest in row order. The order
+              carries no information, and creates a false trend if rows are in
+              date order.
+            - 'random': shuffled within each limit. The set of values, and so
+              every summary of the whole column, is unchanged. ``impute()``
+              uses this by default. If ``random_state`` is None the shuffle is
+              seeded from the data, so it is still repeatable.
 
     Returns:
         ndarray (or tuple with r_squared if return_fit=True).
@@ -179,6 +237,7 @@ def impute_ros_left(values, is_censored, dist='lognormal', plotting_position='ka
 
     if impute_type not in _IMPUTE_TYPES:
         raise ValueError(f"Unknown impute_type '{impute_type}'. Options: {_IMPUTE_TYPES}.")
+    check_tie_order(tie_order)
     if dist not in ('lognormal', 'normal'):
         raise ValueError(f"Unknown distribution '{dist}' for ROS. Options: 'lognormal', 'normal'.")
     if not np.all(np.isfinite(values)):
@@ -267,6 +326,10 @@ def impute_ros_left(values, is_censored, dist='lognormal', plotting_position='ka
     elif np.any(imputed > values[cen_idx]):
         warnings.warn(f"{int(np.sum(imputed > values[cen_idx]))} censored value(s) were imputed above their "
                       "own detection limit by the ROS line (as NADA::ros does).", UserWarning, stacklevel=2)
+
+    if impute_type == 'quantile' and tie_order == 'random':
+        seed = seed_from_data(values, is_censored) if random_state is None else random_state
+        imputed = shuffle_ties(imputed, values[cen_idx], seed)
 
     result = values.copy()
     result[cen_idx] = imputed

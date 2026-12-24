@@ -18,7 +18,7 @@ A boolean or 0/1 status with no `censoring_type` is **left** censoring (environm
 ## 1. Left censoring: Robust Regression on Order Statistics (ROS)
 
 **Reference method:** `NADA::ros` (Lee & Helsel 2005; Helsel 2012, ch. 6), as used by LWPTrends `Impute.lower`.
-**Verified:** identical to `NADA::ros` `$modeled` (max abs. difference < 1e-10) on 60 datasets — lognormal and normal, $n = 12, 30, 100$, single and multiple detection limits (`validation/11_r_parity`, `tests/test_r_parity.py`).
+**Verified:** with `clamp=False`, identical to `NADA::ros` (1.6-1.1) and `NADA2::ros` (2.0.2) `$modeled` (max abs. difference < 1e-10) on 60 datasets — lognormal and normal, $n = 12, 30, 100$, single and multiple detection limits (`validation/11_r_parity`, `tests/test_r_parity.py`).
 
 ### 1.1 Plotting positions (Hirsch–Stedinger, default `plotting_position='kaplan-meier'`)
 
@@ -32,7 +32,7 @@ Hirsch & Stedinger (1987), in the formulation of Helsel & Cohn (1988). With dete
 If any detect lies below $L_1$, a pseudo-limit below all data is added (NADA uses 0, which silently drops negative detects on the untransformed scale; `ndimpute` uses $-\infty$, identical for non-negative data).
 
 * Detect of rank $r$ within $[L_j, L_{j+1})$: $p = (1-P_j) + (P_j - P_{j+1})\,\dfrac{r}{A_j+1}$
-* Value censored at $L_j$, rank $r$ among the $C_j$: $p = (1-P_j)\,\dfrac{r}{C_j+1}$
+* Value censored at $L_j$, rank $r$ among the $C_j$: $p = (1-P_j)\,\dfrac{r}{C_j+1}$. These $C_j$ values are tied, so their ranks are arbitrary (§1.4).
 
 This is a Kaplan–Meier-type estimator of the CDF at each limit and is valid for any number of detection limits. (Versions ≤ 0.2 evaluated `scipy.stats.ecdf` at $P(X < x)$ instead of these positions, shifting detects down by about one rank; that has been replaced.)
 
@@ -44,7 +44,7 @@ OLS of the transformed detects ($\ln x$ for `dist='lognormal'`, $x$ for `'normal
 
 `impute_type`:
 
-* `'quantile'` (default) — each censored value is the line's prediction at its own plotting position: $\hat x = T^{-1}(\hat\mu + \hat\sigma z)$. Deterministic; this is NADA.
+* `'quantile'` (default) — each censored value is the line's prediction at its own plotting position: $\hat x = T^{-1}(\hat\mu + \hat\sigma z)$. The set of values is deterministic; this is NADA. Which tied row gets which value is set by `tie_order` (§1.4).
 * `'stochastic'` — $p \sim U(0, 1-P_j)$, then as above. Seed with `random_state`.
 * `'mean'` — the conditional mean of the fitted distribution below the limit's position $z_j = \Phi^{-1}(1-P_j)$, **on the original scale**. For lognormal:
   $E[X \mid Z < z_j] = e^{\hat\mu + \hat\sigma^2/2}\,\Phi(z_j - \hat\sigma)/\Phi(z_j)$.
@@ -54,7 +54,23 @@ OLS of the transformed detects ($\ln x$ for `dist='lognormal'`, $x$ for `'normal
 
 NADA does not constrain imputations, so a "<L" can be imputed above $L$ when the fitted line is steep relative to the detection limit. With `clamp=True` (default) `ndimpute` caps each imputation at its own limit; `clamp=False` reproduces NADA exactly. In the Monte Carlo study the two differ by < 0.006 in every summary statistic. If more than half of the non-detects need capping a warning is issued, because the model fits the data poorly.
 
-### 1.4 Diagnostics and limits
+### 1.4 Matching values to rows (`tie_order`)
+
+`'quantile'` ROS gives the $C_j$ rows censored at $L_j$ a set of $C_j$ different values. The data say nothing about which row should get which. NADA and NADA2 do not say either: they return `$modeled` sorted, with no row index, and describe the values as "corporately" estimating summary statistics.
+
+* `tie_order='random'` (default for `method='ros'`) shuffles the values among the rows censored at each limit. `random_state` sets the shuffle; without it the seed is derived from the data, so the same input always gives the same output.
+* `tie_order='row'` assigns them lowest to highest in row order. This is what ndimpute did up to 0.1.1 (`method='ros_legacy'`) and what LWPTrends `Impute.lower` does after sorting by date (the default when `lwp_compat=True`).
+
+The set of values is the same, so the mean, SD and percentiles of the whole column are too. Anything that uses row order is not. With `'row'` and rows in date order, non-detects rise steadily through the record (right-censored values fall). Percentage of 400 simulated records flagged rising / falling at the two-sided 5 % level (`validation/13_tie_order`):
+
+| Scenario | True values | `'random'` | `'row'` |
+| :--- | ---: | ---: | ---: |
+| Flat, 40 % below one limit | 2 / 2 | 2 / 3 | **65 / 0** |
+| Real fall | 0 / 60 | 0 / 49 | **9 / 2** |
+| Flat, 40 % right-censored | 2 / 2 | 2 / 2 | **0 / 63** |
+| Two groups imputed together, no difference | 2 / 2 | 3 / 2 | **39 / 0** |
+
+### 1.5 Diagnostics and limits
 
 Warnings are issued when > 80 % of values are censored (as NADA does), when there are fewer than 5 detects, and when a detection limit exceeds the largest detect (NADA drops those values). ROS needs at least 2 distinct detects.
 
@@ -87,7 +103,10 @@ LWPTrends always uses a Weibull in step 2. `ndimpute` defaults to the same famil
 * ROS is only used when there are more than 10 uncensored values; otherwise "<L" → $L/2$;
 * with $n < 24$, ">R" → $1.1R$;
 * otherwise a Weibull draw, with the conditioning point capped at the fitted 99.5th percentile;
-* no clamping.
+* no clamping;
+* values at a tied limit are matched to rows in row order (§1.4). LWPTrends sorts by date first, so supply rows in date order to match it.
+
+LWPTrends' own trend tests are not affected by this: they use the raw values with a censoring-aware Kendall test, not the imputed ones.
 
 LWPTrends draws from 10,000 simulated Weibull values above the limit; `ndimpute` draws exactly from the truncated distribution.
 
@@ -146,12 +165,22 @@ All imputations condition on point estimates of the model parameters. Stochastic
 
 | Censoring | Goal | Recommended |
 | :--- | :--- | :--- |
-| Left, any number of limits | Descriptive statistics, trend inputs | `method='ros'` (defaults) |
+| Left, any number of limits | Descriptive statistics | `method='ros'` (defaults) |
+| Any | Trends, group comparisons | A test that handles censoring directly, with no imputation. Otherwise see below. |
 | Left | Distribution shape / percentiles | `method='ros', impute_type='stochastic'` or `method='parametric', impute_type='stochastic'` |
 | Right (reliability) | Any | `method='parametric', dist='weibull'` (or `'auto'`) |
 | Mixed | Inference | `method='parametric'` |
 | Mixed | Reproduce LWPTrends | `method='ros', lwp_compat=True` |
 | Interval | Any | `method='parametric'` |
+| Left | Reproduce NADA / NADA2 row for row, or ndimpute 0.1.1 | `method='ros_legacy'` (add `clamp=False` for NADA / NADA2) |
+
+**Imputing for a trend test or group comparison.**
+
+* `impute_type='mean'` and `method='parametric'` (default `'mean'`) do not depend on row order or a seed, and keep non-detects tied within a limit.
+* If the detection limit changed during the record, first re-censor every value below the highest limit to that limit. Otherwise `'mean'` can show a false trend: for a flat record of 400 rows whose limit dropped from the 70th to the 16th percentile, it was flagged falling 9 % of the time (parametric 11 %) instead of 2.5 %. Re-censoring brought both back to 2 % (`validation/13_tie_order`).
+* The ROS default (`tie_order='random'`) and `'stochastic'` do not create false trends either, but the answer varies with the seed, so check several.
+* Never use `tie_order='row'`, `method='ros_legacy'` or `lwp_compat=True` with the default `impute_type` for this.
+* No imputation recovers a trend that lies wholly among the non-detects.
 
 ## References
 

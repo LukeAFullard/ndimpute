@@ -28,7 +28,7 @@ def run_validation():
     # Hirsch-Stedinger plotting positions + quantile imputation + no clamping
     # is exactly NADA::ros. (NADA extrapolates above the detection limit; the
     # ndimpute default clamp=True would cap those values.)
-    df_result = impute(values, status, method='ros', censoring_type='left',
+    df_result = impute(values, status, method='ros_legacy', censoring_type='left',
                        plotting_position='kaplan-meier', impute_type='quantile', clamp=False)
 
     # 3. Compare Results

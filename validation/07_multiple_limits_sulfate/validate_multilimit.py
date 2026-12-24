@@ -54,7 +54,7 @@ def run_validation():
     # distribution BELOW 5, which overlaps "<1" and the detect at 2 -- a "<5"
     # is not required to be imputed above 2.
     nada_modeled = np.array([0.843607, 1.329279, 1.329279, 2.479250, 2, 4, 6, 8, 10])
-    df_nada = impute(values, status, method='ros', censoring_type='left', clamp=False)
+    df_nada = impute(values, status, method='ros_legacy', censoring_type='left', clamp=False)
     max_diff = np.max(np.abs(df_nada['imputed_value'].values - nada_modeled))
     print(f"\nMax |ndimpute(clamp=False) - NADA::ros|: {max_diff:.2e}")
     if max_diff > 1e-5:

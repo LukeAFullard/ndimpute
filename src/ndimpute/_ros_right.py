@@ -27,7 +27,8 @@ def impute_ros_right(values, is_censored, dist='lognormal', plotting_position='k
         dist (str): 'lognormal' or 'normal'.
         plotting_position (str): See ``impute_ros_left``.
         return_fit (bool): If True, returns (imputed_values, r_squared).
-        **kwargs: impute_type, random_state, clamp -- passed to ``impute_ros_left``.
+        **kwargs: impute_type, random_state, clamp, tie_order -- passed to
+            ``impute_ros_left``.
     """
     values = np.asarray(values, dtype=float)
 

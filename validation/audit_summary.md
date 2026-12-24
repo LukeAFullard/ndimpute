@@ -17,6 +17,7 @@
 | 10 | Auto-detect API | PASS | All 4 cases pass. |
 | 11 | R parity | PASS | NADA (60 datasets, 1e-10), survreg (36 fits, 2e-4), conditional means vs `integrate()`, LWPTrends `Impute.lower` (30 datasets, 1e-10). |
 | 12 | Monte Carlo study | — | Bias/RMSE of every method; see `12_monte_carlo/SUMMARY.md`. |
+| 13 | False trends (added after 0.1.1) | PASS | Flat, date-ordered records are flagged about 5 % of the time (nominal). `method='ros_legacy'` (0.1.1 matching of tied non-detects to rows) gives 65 %. |
 
 ## Limitations (current)
 * Imputations condition on fitted parameters; stochastic imputation is not proper multiple imputation.
